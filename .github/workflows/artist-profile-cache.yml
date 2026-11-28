@@ -58,8 +58,6 @@ jobs:
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 1536
           script: |
-            adb shell svc wifi disable
-            adb shell svc data disable
             ./gradlew :app:connectedDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.alananasss.kittytune.ui.profile.ArtistProfileCacheNavigationTest --stacktrace --console=plain --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx2g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process
       - uses: actions/upload-artifact@v4
         if: always()
