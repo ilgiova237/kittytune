@@ -1,0 +1,7 @@
+# Artist profile cache verification
+
+The runner compiles the actual production cache store and models, verifies content/offline/index/eviction/write-order behavior and structured request cancellation, then compares the old enumeration method with the new store on synthetic primary/name profile files. Three fresh JVMs each report seven alternating batches after warmup. Cold-index measurements delete only the disposable .index file before each sample; warm-index measurements reuse it and assert that no full profiles or headers are parsed again.
+
+Allocation measurements use the desktop JVM per-thread allocated-byte counter; these are not retained Android RAM measurements. The memory LRU limits six file entries and an 8 MiB serialized-size budget, counting aliases conservatively. Large profiles remain persisted/readable even if they bypass RAM caching. This budget is a retention policy, not a guarantee of an 8 MiB Android heap footprint.
+
+No tracks or release lists are dropped from persisted profiles or requested pages. Public key normalization remains unchanged; internal name lookups bypass double normalization. The metadata index preserves all non-list field types/adapters, while skipping the lists already handled by tolerant SafeList adapters. Index errors rebuild from legacy files. Provider requests share a structured cancellation scope; cancelled reads/finally blocks cannot update a newer page.

@@ -24,6 +24,8 @@ import com.alananasss.kittytune.data.MusicManager
 import com.alananasss.kittytune.data.network.RetrofitClient
 import com.alananasss.kittytune.domain.*
 import com.alananasss.kittytune.utils.NetworkUtils
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -68,6 +70,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
     var vkPageUrl by mutableStateOf<String?>(null)
     var spotifyArtist by mutableStateOf<com.alananasss.kittytune.data.spotify.SpotifyArtist?>(null)
     var isLoading by mutableStateOf(true)
+    private var profileComplete = false
     var selectedTab by mutableStateOf(ProfileTab.POPULAR)
 
     val popularTracks = mutableStateListOf<Track>()
@@ -145,6 +148,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 pageCount++
             }
         } catch (e: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             e.printStackTrace()
         }
         return allUserTracks
@@ -195,9 +199,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
 
         repostedTracks.clear()
         repostedTracks.addAll(safe.repostedTracks)
+        profileComplete = true
     }
 
-    private fun cacheCurrentProfile(key: String) {
+    private suspend fun cacheCurrentProfile(key: String) {
         val currentUser = user ?: return
         val profile = CachedArtistProfile(
             user = currentUser,
@@ -221,7 +226,31 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         ArtistProfileCache.save(key, profile)
     }
 
+    private val profileRequests = com.alananasss.kittytune.core.LatestProfileRequest(viewModelScope)
+
     fun loadProfile(userIdStr: String, forceRefresh: Boolean = false) {
+        profileRequests.launch(ArtistProfileCache.normalizeKey(userIdStr), forceRefresh) {
+            loadProfileInternal(userIdStr, forceRefresh)
+        }
+    }
+
+    fun loadProfile(userId: Long, forceRefresh: Boolean = false) {
+        profileRequests.launch("sc:$userId", forceRefresh) { loadProfileInternal(userId, forceRefresh) }
+    }
+
+    fun loadVkArtistOrUser(target: String, forceRefresh: Boolean = false) {
+        profileRequests.launch(ArtistProfileCache.normalizeKey(target), forceRefresh) {
+            loadVkArtistOrUserInternal(target, forceRefresh)
+        }
+    }
+
+    fun loadSpotifyArtist(artistId: String, forceRefresh: Boolean = false) {
+        val clean = com.alananasss.kittytune.data.spotify.SpotifyRepository.extractId(artistId)
+        if (clean.isBlank()) return
+        profileRequests.launch("spotify:$clean", forceRefresh) { loadSpotifyArtistInternal(artistId, forceRefresh) }
+    }
+
+    private suspend fun loadProfileInternal(userIdStr: String, forceRefresh: Boolean = false) {
         if (!NetworkUtils.isInternetAvailable(getApplication())) {
             val cached = ArtistProfileCache.get(userIdStr) ?: ArtistProfileCache.getByName(userIdStr)
             if (cached != null) {
@@ -234,16 +263,16 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 "vk_"
             )
         ) {
-            loadVkArtistOrUser(userIdStr, forceRefresh)
+            loadVkArtistOrUserInternal(userIdStr, forceRefresh)
             return
         }
         val cleanId = com.alananasss.kittytune.data.spotify.SpotifyRepository.extractId(userIdStr)
         if (userIdStr.startsWith("spotify:") || userIdStr.startsWith("spotify_artist:") || userIdStr.startsWith("spotify")) {
-            loadSpotifyArtist(cleanId, forceRefresh)
+            loadSpotifyArtistInternal(cleanId, forceRefresh)
             return
         }
         if (cleanId.length == 22 && cleanId.all { it.isLetterOrDigit() }) {
-            loadSpotifyArtist(cleanId, forceRefresh)
+            loadSpotifyArtistInternal(cleanId, forceRefresh)
             return
         }
         val id = userIdStr.toLongOrNull()
@@ -251,22 +280,22 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             val prefs = com.alananasss.kittytune.data.local.PlayerPreferences(getApplication())
             val mappedSpotifyId = prefs.getSpotifyArtistIdForStableId(id)
             if (!mappedSpotifyId.isNullOrBlank()) {
-                viewModelScope.launch {
+                kotlinx.coroutines.coroutineScope profileLoad@ {
                     // A mapping is a shortcut to the same artist, not an identity: one
                     // written by a name search that matched a substring points at
                     // somebody else. It is dropped rather than followed, so the page
                     // does not open an unrelated artist.
                     if (mappingNamesAnotherArtist(id, mappedSpotifyId)) {
                         prefs.removeSpotifyArtistMapping(id)
-                        loadProfile(id, forceRefresh)
+                        loadProfileInternal(id, forceRefresh)
                     } else {
-                        loadSpotifyArtist(mappedSpotifyId, forceRefresh)
+                        loadSpotifyArtistInternal(mappedSpotifyId, forceRefresh)
                     }
                 }
                 return
             }
             if (id > 1000000000000L) {
-                viewModelScope.launch {
+                kotlinx.coroutines.coroutineScope profileLoad@ {
                     isLoading = true
                     val db = com.alananasss.kittytune.data.local.AppDatabase.getDatabase(getApplication())
                     val histItem = db.downloadDao().getHistoryItemById(id, "profile:$id")
@@ -278,21 +307,21 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         val match = search.artists.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
                         if (match != null) {
                             prefs.saveSpotifyArtistMapping(id, match.id)
-                            loadSpotifyArtist(match.id, forceRefresh)
-                            return@launch
+                            loadSpotifyArtistInternal(match.id, forceRefresh)
+                            return@profileLoad
                         }
                     }
-                    loadProfile(id, forceRefresh)
+                    loadProfileInternal(id, forceRefresh)
                 }
                 return
             }
-            loadProfile(id, forceRefresh)
+            loadProfileInternal(id, forceRefresh)
         } else if (userIdStr.isNotBlank() && userIdStr != "0") {
-            resolveAndLoadProfile(userIdStr, forceRefresh)
+            resolveAndLoadProfileInternal(userIdStr, forceRefresh)
         }
 
         if (!NetworkUtils.isInternetAvailable(getApplication()) && user == null) {
-            viewModelScope.launch {
+            kotlinx.coroutines.coroutineScope profileLoad@ {
                 val synthesized = ArtistProfileCache.synthesizeFromDownloads(userIdStr, getApplication())
                 if (synthesized != null) {
                     applyCachedProfile(synthesized)
@@ -302,7 +331,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
         }
     }
 
-    fun loadVkArtistOrUser(target: String, forceRefresh: Boolean = false) {
+    private suspend fun loadVkArtistOrUserInternal(target: String, forceRefresh: Boolean = false) {
         val cleanTarget = target.removePrefix("vk:artist:").removePrefix("vk_artist:")
             .removePrefix("vk:user:").removePrefix("vk_user:")
             .removePrefix("vk:").removePrefix("vk_")
@@ -317,7 +346,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        viewModelScope.launch {
+        kotlinx.coroutines.coroutineScope profileLoad@ {
+            profileComplete = false
             isVkProfile = true
             isSpotifyProfile = false
             spotifyArtist = null
@@ -348,11 +378,13 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     val vkUser = try {
                         vkApi.fetchUserProfile(ownerId)
                     } catch (_: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         null
                     }
                     val section = try {
                         vkApi.getUserAudios(ownerId, count = VK_PROFILE_TRACK_TARGET)
                     } catch (_: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         null
                     }
                     val vkAudios = section?.tracks ?: emptyList()
@@ -375,6 +407,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     val artist = try {
                         vkApi.getArtist(cleanTarget, maxTracks = VK_PROFILE_TRACK_TARGET)
                     } catch (_: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         null
                     }
                     // Some sessions get an artist page VK renders without a catalogue section. Falling
@@ -385,6 +418,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         ?: try {
                             vkApi.searchAudios(cleanTarget, count = VK_PROFILE_TRACK_TARGET).tracks
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                     val slug = artist?.slug ?: cleanTarget
@@ -404,6 +438,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     popularTracks.addAll(tracks.take(10))
                 }
             } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 android.util.Log.e("ProfileViewModel", "Failed to load VK artist: ${e.message}", e)
                 if (user == null) {
                     val synthesized = ArtistProfileCache.synthesizeFromDownloads(cleanTarget, getApplication())
@@ -412,16 +447,17 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } finally {
-                isLoading = false
-                if (user != null) {
-                    cacheCurrentProfile("vk:$cleanTarget")
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    isLoading = false
+                    profileComplete = user != null
+                    if (user != null) cacheCurrentProfile("vk:$cleanTarget")
                 }
             }
         }
     }
 
-    private fun resolveAndLoadProfile(query: String, forceRefresh: Boolean = false) {
-        viewModelScope.launch {
+    private suspend fun resolveAndLoadProfileInternal(query: String, forceRefresh: Boolean = false) {
+        kotlinx.coroutines.coroutineScope profileLoad@ {
             isLoading = true
             user = null
             try {
@@ -433,21 +469,22 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 }
 
                 if (spotifyArtist != null) {
-                    loadSpotifyArtist(spotifyArtist.id, forceRefresh)
-                    return@launch
+                    loadSpotifyArtistInternal(spotifyArtist.id, forceRefresh)
+                    return@profileLoad
                 }
 
                 val resolved = try {
                     val soundCloudUrl = if (query.startsWith("http")) query else "https://soundcloud.com/$query"
                     api.resolveUrl(soundCloudUrl)
                 } catch (_: Exception) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                     null
                 }
                 if (resolved != null && resolved.isJsonObject) {
                     val id = resolved.get("id")?.asLong
                     if (id != null && id > 0L) {
-                        loadProfile(id, forceRefresh)
-                        return@launch
+                        loadProfileInternal(id, forceRefresh)
+                        return@profileLoad
                     }
                 }
 
@@ -455,6 +492,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                 val vkResults = vkApi.searchAudios(query)
                 if (vkResults.tracks.isNotEmpty()) {
                     val firstArt = vkResults.tracks.firstOrNull { it.fullResArtwork.isNotBlank() }?.fullResArtwork
+                    profileComplete = false
                     user = User(
                         id = kotlin.math.abs(query.hashCode().toLong()),
                         username = query,
@@ -465,9 +503,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     allTracks.addAll(vkResults.tracks)
                     popularTracks.clear()
                     popularTracks.addAll(vkResults.tracks.take(10))
-                    return@launch
+                    return@profileLoad
                 }
             } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 android.util.Log.e("ProfileViewModel", "Failed to resolve profile: $query", e)
                 if (user == null) {
                     val synthesized = ArtistProfileCache.synthesizeFromDownloads(query, getApplication())
@@ -476,18 +515,19 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } finally {
-                isLoading = false
-                if (user != null) {
-                    cacheCurrentProfile(query)
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    isLoading = false
+                    profileComplete = user != null
+                    if (user != null) cacheCurrentProfile(query)
                 }
             }
         }
     }
 
-    fun loadSpotifyArtist(artistId: String, forceRefresh: Boolean = false) {
+    private suspend fun loadSpotifyArtistInternal(artistId: String, forceRefresh: Boolean = false) {
         val cleanId = com.alananasss.kittytune.data.spotify.SpotifyRepository.extractId(artistId)
         if (cleanId.isBlank()) return
-        if (spotifyArtist?.id == cleanId && user != null && !forceRefresh) return
+        if (profileComplete && spotifyArtist?.id == cleanId && user != null && !forceRefresh) return
 
         val cached = ArtistProfileCache.get("spotify:$cleanId") ?: ArtistProfileCache.getByName(cleanId)
         if (cached != null) {
@@ -498,7 +538,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        viewModelScope.launch {
+        kotlinx.coroutines.coroutineScope profileLoad@ {
+            profileComplete = false
             isSpotifyProfile = true
             isVkProfile = false
             vkPageUrl = null
@@ -582,6 +623,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     )
                 }
             } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 android.util.Log.e("ProfileViewModel", "Failed to load Spotify artist: ${e.message}", e)
                 if (user == null) {
                     val synthesized = ArtistProfileCache.synthesizeFromDownloads(cleanId, getApplication())
@@ -590,9 +632,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } finally {
-                isLoading = false
-                if (user != null) {
-                    cacheCurrentProfile("spotify:$cleanId")
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    isLoading = false
+                    profileComplete = user != null
+                    if (user != null) cacheCurrentProfile("spotify:$cleanId")
                 }
             }
         }
@@ -614,20 +657,22 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             val item = db.downloadDao().getHistoryItemById(userId, "profile:$userId")
             item?.title?.takeIf { it.isNotBlank() }
         } catch (_: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             null
         } ?: return false
 
         val name = try {
             com.alananasss.kittytune.data.spotify.SpotifyRepository.getArtist(spotifyId)?.name
         } catch (_: Exception) {
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
             null
         }
 
         return !com.alananasss.kittytune.domain.SpotifyArtistMatch.isSameArtist(expected, name)
     }
 
-    fun loadProfile(userId: Long, forceRefresh: Boolean = false) {
-        if (user?.id == userId && !forceRefresh && user != null && !isSpotifyProfile) {
+    private suspend fun loadProfileInternal(userId: Long, forceRefresh: Boolean = false) {
+        if (profileComplete && user?.id == userId && !forceRefresh && user != null && !isSpotifyProfile) {
             return
         }
 
@@ -640,7 +685,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
             }
         }
 
-        viewModelScope.launch {
+        kotlinx.coroutines.coroutineScope profileLoad@ {
+            profileComplete = false
             isSpotifyProfile = false
             isVkProfile = false
             vkPageUrl = null
@@ -674,6 +720,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     com.alananasss.kittytune.data.local.PlayerPreferences(getApplication())
                         .rememberSoundCloudTier(me)
                 } catch (e: Exception) {
+                    kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 }
 
                 val freshUser = fetchUser(userId)
@@ -690,12 +737,14 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     val vkUser = try {
                         vkApi.fetchUserProfile(userId)
                     } catch (_: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         null
                     }
                     if (vkUser != null) {
                         val vkAudios = try {
                             vkApi.getUserAudios(userId).tracks
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                         user = User(
@@ -708,15 +757,15 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         allTracks.addAll(vkAudios)
                         popularTracks.clear()
                         popularTracks.addAll(vkAudios.take(10))
-                        return@launch
+                        return@profileLoad
                     }
 
                     val prefs = com.alananasss.kittytune.data.local.PlayerPreferences(getApplication())
                     val mappedSpotifyId = prefs.getSpotifyArtistIdForStableId(userId)
                     if (!mappedSpotifyId.isNullOrBlank()) {
                         if (!mappingNamesAnotherArtist(userId, mappedSpotifyId)) {
-                            loadSpotifyArtist(mappedSpotifyId, forceRefresh)
-                            return@launch
+                            loadSpotifyArtistInternal(mappedSpotifyId, forceRefresh)
+                            return@profileLoad
                         }
                         // The mapping names another artist: it was written by a name
                         // search that matched a substring. Following it would open
@@ -752,7 +801,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                                 allTracks.addAll(vkSearch.tracks)
                                 popularTracks.clear()
                                 popularTracks.addAll(vkSearch.tracks.take(10))
-                                return@launch
+                                return@profileLoad
                             }
                         } else {
                             // Only substitute a Spotify profile on an exact name match; partial
@@ -762,8 +811,8 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                             val match = search.artists.firstOrNull { it.name.equals(artistName, ignoreCase = true) }
                             if (match != null) {
                                 prefs.saveSpotifyArtistMapping(userId, match.id)
-                                loadSpotifyArtist(match.id, forceRefresh)
-                                return@launch
+                                loadSpotifyArtistInternal(match.id, forceRefresh)
+                                return@profileLoad
                             }
                         }
                     }
@@ -771,10 +820,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     val synthesized = ArtistProfileCache.synthesizeFromDownloads(synthTarget, getApplication())
                     if (synthesized != null) {
                         applyCachedProfile(synthesized)
-                        return@launch
+                        return@profileLoad
                     }
                     user = null
-                    return@launch
+                    return@profileLoad
                 }
 
                 coroutineScope {
@@ -782,6 +831,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         try {
                             api.getUserTopTracks(userId).collection.filterNotNull()
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                     }
@@ -792,6 +842,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                                 .filter { it.type == "track-repost" && it.track != null }
                                 .mapNotNull { it.track }
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                     }
@@ -800,6 +851,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         try {
                             api.getUserComments(userId, limit = 20)
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             null
                         }
                     }
@@ -807,6 +859,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         try {
                             api.getUserAlbums(userId).collection.filterNotNull()
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                     }
@@ -814,6 +867,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                         try {
                             api.getUserCreatedPlaylists(userId).collection.filterNotNull()
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                             emptyList()
                         }
                     }
@@ -833,6 +887,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                                 safetyCount++
                             }
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         }
                         allLikes
                     }
@@ -842,6 +897,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                             val station = try {
                                 api.getArtistStation(userId)
                             } catch (e: Exception) {
+                                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                                 null
                             }
                             if (station != null) artistStationId = station.id
@@ -849,6 +905,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                             artists = related.collection.mapNotNull { it.user }.filter { it.id != userId }
                                 .distinctBy { it.id }.shuffled().take(10)
                         } catch (_: Exception) {
+                            kotlinx.coroutines.currentCoroutineContext().ensureActive()
                         }
                         artists
                     }
@@ -886,6 +943,7 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } catch (e: Exception) {
+                kotlinx.coroutines.currentCoroutineContext().ensureActive()
                 e.printStackTrace()
                 if (user == null) {
                     val synthesized = ArtistProfileCache.synthesizeFromDownloads(userId.toString(), getApplication())
@@ -894,9 +952,10 @@ class ProfileViewModel(application: Application) : AndroidViewModel(application)
                     }
                 }
             } finally {
-                isLoading = false
-                if (user != null) {
-                    cacheCurrentProfile("sc:$userId")
+                if (kotlinx.coroutines.currentCoroutineContext().isActive) {
+                    isLoading = false
+                    profileComplete = user != null
+                    if (user != null) cacheCurrentProfile("sc:$userId")
                 }
             }
         }
