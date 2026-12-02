@@ -88,9 +88,6 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 1536
           script: python3 experiments/app-profiles/run.py
-      - name: Save device diagnostics
-        if: always()
-        run: adb logcat -d > emulator.log || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -101,6 +98,5 @@ jobs:
             baselineprofile/build/outputs
             app/build/outputs/mapping/release
             app/build/outputs/mapping/benchmarkRelease
-            emulator.log
           if-no-files-found: warn
           retention-days: 7

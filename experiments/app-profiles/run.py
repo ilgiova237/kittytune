@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 import zipfile
 
@@ -28,15 +29,31 @@ GRADLE = [
 
 def command(args, log=None):
     print("+", " ".join(map(str, args)), flush=True)
-    process = subprocess.run(list(map(str, args)), cwd=ROOT, text=True,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if log:
         log.parent.mkdir(parents=True, exist_ok=True)
-        log.write_text(process.stdout, encoding="utf-8")
+        # Stream compilation/instrumentation progress and preserve the original error,
+        # even when a long Gradle stack trace follows it or cleanup is interrupted.
+        lines = []
+        with log.open("w", encoding="utf-8") as destination:
+            with subprocess.Popen(list(map(str, args)), cwd=ROOT, text=True,
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT) as process:
+                for line in process.stdout:
+                    destination.write(line)
+                    destination.flush()
+                    sys.stdout.write(line)
+                    sys.stdout.flush()
+                    lines.append(line)
+                process.wait()
+        output = "".join(lines)
+    else:
+        process = subprocess.run(list(map(str, args)), cwd=ROOT, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+        output = process.stdout
     if process.returncode:
-        print(process.stdout[-12000:], flush=True)
+        if not log:
+            print(output, flush=True)
         raise RuntimeError(f"Command failed with exit code {process.returncode}")
-    return process.stdout
+    return output
 
 
 def apk_in(folder, universal=False):
@@ -145,4 +162,15 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        # android-emulator-runner shuts the emulator down as soon as the script
+        # returns. Collect diagnostics here, with a bound, while it still exists.
+        if OUT.is_dir():
+            with (OUT / "emulator.log").open("w", encoding="utf-8") as device_log:
+                try:
+                    subprocess.run(["adb", "logcat", "-d"], stdout=device_log,
+                                   stderr=subprocess.STDOUT, timeout=15, check=False)
+                except (subprocess.TimeoutExpired, OSError) as error:
+                    device_log.write(f"\nDiagnostic capture unavailable: {error}\n")
