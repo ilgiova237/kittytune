@@ -67,6 +67,21 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def verify_benchmark_target(tools, apk):
+    application_id = command([tools, "manifest", "application-id", apk]).strip()
+    if application_id != PACKAGE:
+        raise ValueError(f"Refusing to install unexpected package: {application_id}")
+    if command([tools, "manifest", "debuggable", apk]).strip() != "false":
+        raise ValueError("Benchmark target must be non-debuggable")
+    manifest = command([tools, "manifest", "print", apk])
+    if "FixtureActivity" not in manifest or "profileable" not in manifest:
+        raise ValueError("Benchmark target is missing fixture/profileable configuration")
+    fixture = "com.alananasss.kittytune.benchmark.FixtureActivity"
+    bytecode = command([tools, "dex", "code", "--class", fixture, apk])
+    if ".class" not in bytecode or "Lcom/alananasss/kittytune/benchmark/FixtureActivity;" not in bytecode:
+        raise ValueError("FixtureActivity is declared in the manifest but missing from DEX")
+
+
 def main():
     if OUT.exists() and any(OUT.iterdir()):
         raise ValueError(f"Use a fresh checkout/output directory to avoid mixing old results: {OUT}")
@@ -77,6 +92,11 @@ def main():
     command(["adb", "shell", "svc", "data", "disable"])
     command(["adb", "shell", "getprop"], OUT / "device-properties.log")
     command(["git", "rev-parse", "HEAD"], OUT / "source-commit.log")
+    # Fail before instrumentation if a source-set/configuration error leaves only
+    # the fixture's manifest declaration in the APK, without its Kotlin class.
+    command(GRADLE + [":app:assembleNonMinifiedRelease"], OUT / "build-capture-target.log")
+    capture_target = apk_in(ROOT / "app/build/outputs/apk/nonMinifiedRelease", universal=True)
+    verify_benchmark_target(tools, capture_target)
     command(GRADLE + [":app:generateBaselineProfile"], OUT / "generate.log")
     validation = validate_profiles(PROFILES)
     shutil.copytree(PROFILES, OUT / "generated-profiles", dirs_exist_ok=True)
@@ -97,14 +117,7 @@ def main():
             apk = apk_in(ROOT / "app/build/outputs/apk/benchmarkRelease", universal=True)
             target = OUT / f"{label}.apk"
             shutil.copyfile(apk, target)
-            application_id = command([tools, "manifest", "application-id", target]).strip()
-            if application_id != PACKAGE:
-                raise ValueError(f"Refusing to install unexpected package: {application_id}")
-            if command([tools, "manifest", "debuggable", target]).strip() != "false":
-                raise ValueError("Benchmark target must be non-debuggable")
-            manifest = command([tools, "manifest", "print", target])
-            if "FixtureActivity" not in manifest or "profileable" not in manifest:
-                raise ValueError("Benchmark target is missing fixture/profileable configuration")
+            verify_benchmark_target(tools, target)
             apks[label] = target
             with zipfile.ZipFile(target) as archive:
                 dex_hashes = {

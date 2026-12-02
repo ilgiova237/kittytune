@@ -9,6 +9,12 @@ capture; benchmarkRelease inherits release's R8/resource settings. Both test
 variants are non-debuggable/profileable, debug-signed, and use the separate
 `com.alananasss.kittytune.benchmark` application ID. Only those variants contain
 FixtureActivity. Release retains its original application ID and signing.
+The shared fixture source is registered in `AndroidSourceSet.kotlin`, as required
+by AGP's built-in Kotlin. Before capture, the runner verifies that its class is
+actually defined in the APK's DEX, alongside the manifest declaration.
+The fixture manifest is registered after the profile plugin's `finalizeDsl`
+callback, which otherwise replaces it with release's manifest. Neither fixture
+source nor its manifest is attached to regular debug/release builds.
 
 Capture and measurement use an offline guest account with 20 local playlists
 and 500 synthetic track rows. No audio is played, and covers are empty. These

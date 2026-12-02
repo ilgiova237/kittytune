@@ -113,15 +113,6 @@ extensions.configure<ApplicationExtension> {
         }
     }
 
-    sourceSets {
-        listOf("benchmarkRelease", "nonMinifiedRelease").forEach { variant ->
-            getByName(variant) {
-                java.srcDir("src/benchmark/java")
-                manifest.srcFile("src/benchmark/AndroidManifest.xml")
-            }
-        }
-    }
-
     compileOptions {
         isCoreLibraryDesugaringEnabled = true
         sourceCompatibility = JavaVersion.VERSION_11
@@ -141,6 +132,17 @@ extensions.configure<ApplicationExtension> {
 
     testOptions {
         unitTests.isReturnDefaultValues = true
+    }
+}
+
+androidComponents.finalizeDsl { extension ->
+    // The profile plugin copies release's manifest during finalizeDsl. Register
+    // this override afterwards so it cannot discard the benchmark-only activity.
+    listOf("benchmarkRelease", "nonMinifiedRelease").forEach { buildType ->
+        extension.sourceSets.getByName(buildType) {
+            kotlin.directories += "src/benchmark/java"
+            manifest.srcFile("src/benchmark/AndroidManifest.xml")
+        }
     }
 }
 
