@@ -137,7 +137,7 @@ extensions.configure<ApplicationExtension> {
 
 androidComponents.finalizeDsl { extension ->
     // The profile plugin copies release's manifest during finalizeDsl. Register
-    // this override afterwards so it cannot discard the benchmark-only activity.
+    // this override afterwards so it cannot discard the benchmark-only receiver.
     listOf("benchmarkRelease", "nonMinifiedRelease").forEach { buildType ->
         extension.sourceSets.getByName(buildType) {
             kotlin.directories += "src/benchmark/java"

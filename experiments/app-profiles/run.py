@@ -74,12 +74,12 @@ def verify_benchmark_target(tools, apk):
     if command([tools, "manifest", "debuggable", apk]).strip() != "false":
         raise ValueError("Benchmark target must be non-debuggable")
     manifest = command([tools, "manifest", "print", apk])
-    if "FixtureActivity" not in manifest or "profileable" not in manifest:
+    if "FixtureReceiver" not in manifest or "profileable" not in manifest:
         raise ValueError("Benchmark target is missing fixture/profileable configuration")
-    fixture = "com.alananasss.kittytune.benchmark.FixtureActivity"
+    fixture = "com.alananasss.kittytune.benchmark.FixtureReceiver"
     bytecode = command([tools, "dex", "code", "--class", fixture, apk])
-    if ".class" not in bytecode or "Lcom/alananasss/kittytune/benchmark/FixtureActivity;" not in bytecode:
-        raise ValueError("FixtureActivity is declared in the manifest but missing from DEX")
+    if ".class" not in bytecode or "Lcom/alananasss/kittytune/benchmark/FixtureReceiver;" not in bytecode:
+        raise ValueError("FixtureReceiver is declared in the manifest but missing from DEX")
 
 
 def main():
@@ -133,7 +133,7 @@ def main():
     command(GRADLE + [":app:assembleRelease"], OUT / "build-release.log")
     release = apk_in(ROOT / "app/build/outputs/apk/release", universal=True)
     manifest = command([tools, "manifest", "print", release])
-    if "FixtureActivity" in manifest or ".benchmark\"" in manifest:
+    if "FixtureReceiver" in manifest or "FixtureActivity" in manifest or ".benchmark\"" in manifest:
         raise ValueError("Benchmark-only configuration leaked into release")
     validation["release"] = validate_apk(release)
     (OUT / "validation.json").write_text(json.dumps(validation, indent=2), encoding="utf-8")
