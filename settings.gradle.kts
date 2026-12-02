@@ -21,6 +21,7 @@
     
     rootProject.name = "KittyTune"
     include(":app")
+    include(":baselineprofile")
     include(":kizzy")
     include(":shazamkit")
     include(":innertube")

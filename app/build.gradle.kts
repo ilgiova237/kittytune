@@ -3,6 +3,7 @@ import java.io.FileInputStream
 import com.android.build.api.dsl.ApplicationExtension
 
 plugins {
+    alias(libs.plugins.androidx.baselineprofile)
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
@@ -34,7 +35,8 @@ extensions.configure<ApplicationExtension> {
         // previous one, so switching channels is always an upgrade and user
         // data survives. The offset exceeds all legacy sequential codes (54)
         // and early beta-scheme codes, making this a one-way jump.
-        versionCode = (System.currentTimeMillis() / 60000).toInt() + 10_000_000
+        versionCode = providers.gradleProperty("kittytuneVersionCode").orNull?.toInt()
+            ?: (System.currentTimeMillis() / 60000).toInt() + 10_000_000
         versionName = "3.1.1"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -97,6 +99,27 @@ extensions.configure<ApplicationExtension> {
                 "proguard-rules.pro"
             )
         }
+        // The profile plugin configures optimization/debuggability for these variants.
+        // A separate application ID keeps fixture data away from the installed app.
+        create("benchmarkRelease") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+        }
+        create("nonMinifiedRelease") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            applicationIdSuffix = ".benchmark"
+        }
+    }
+
+    sourceSets {
+        listOf("benchmarkRelease", "nonMinifiedRelease").forEach { variant ->
+            getByName(variant) {
+                java.srcDir("src/benchmark/java")
+                manifest.srcFile("src/benchmark/AndroidManifest.xml")
+            }
+        }
     }
 
     compileOptions {
@@ -128,6 +151,8 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -221,6 +246,14 @@ dependencies {
     // stack the official Qobuz app uses to get an id token.
     implementation("androidx.credentials:credentials:1.3.0")
     implementation("com.google.android.libraries.identity.googleid:googleid:1.1.1")
+}
+
+baselineProfile {
+    mergeIntoMain = true
+    saveInSrc = true
+    // Normal release builds use the checked-in profiles without requiring a device.
+    automaticGenerationDuringBuild = false
+    filter { exclude("com.alananasss.kittytune.benchmark.**") }
 }
 
 kotlin {
