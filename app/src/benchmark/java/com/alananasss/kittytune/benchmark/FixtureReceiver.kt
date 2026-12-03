@@ -14,6 +14,8 @@ import com.alananasss.kittytune.data.local.LocalTrack
 import com.alananasss.kittytune.data.local.PlayerPreferences
 import com.alananasss.kittytune.data.local.PlaylistTrackCrossRef
 import com.alananasss.kittytune.data.local.StartDestination
+import com.alananasss.kittytune.ui.common.WhatsNew
+import com.alananasss.kittytune.ui.widget.pet.PetConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
@@ -39,9 +41,15 @@ class FixtureReceiver : BroadcastReceiver() {
                         setAutoUpdateEnabled(false)
                         setAchievementPopupsEnabled(false)
                     }
+                    // Measure returning-user journeys without one-time announcement sheets.
+                    WhatsNew.markSeen(context)
+                    PetConfig.markAnnounced(context)
+                    check(!WhatsNew.shouldShow(context, setupCompleted = true))
+                    check(!PetConfig.shouldAnnounce(context, setupCompleted = true))
                     // Drain pending apply() writes before the harness force-stops the process.
-                    check(context.getSharedPreferences("player_state", Context.MODE_PRIVATE).edit().commit())
-                    check(context.getSharedPreferences("soundtune_auth", Context.MODE_PRIVATE).edit().commit())
+                    for (name in listOf("player_state", "soundtune_auth", "whats_new", "kitty_pet")) {
+                        check(context.getSharedPreferences(name, Context.MODE_PRIVATE).edit().commit())
+                    }
 
                     val database = AppDatabase.getDatabase(context)
                     database.withTransaction {

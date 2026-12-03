@@ -21,8 +21,12 @@ Setup uses an explicit ordered broadcast protected by `android.permission.DUMP`
 transaction before returning `fixture-ready:<destination>:20:500`; errors return
 a failure result with the cause. Setup has an eight-second coroutine limit and does
 not open an Activity or depend on an accessibility marker. It runs before profile
-collection and timing. UI waits in the real journeys still assert rendered
-content and save a hierarchy/screenshot to the test output directory on failure.
+collection and timing. It marks the current What's new edition and pet
+announcement as seen through their app APIs, flushes those preference files,
+and checks both predicates before acknowledging setup. These returning-user
+journeys exclude one-time announcement sheets. UI waits in the real journeys
+still assert rendered content and save a hierarchy/screenshot to the test output
+directory on failure.
 
 Capture and measurement use an offline guest account with 20 local playlists
 and 500 synthetic track rows. No audio is played, and covers are empty. These
