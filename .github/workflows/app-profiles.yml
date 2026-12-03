@@ -54,7 +54,7 @@ jobs:
   profiles:
     name: Capture profiles and compare optimized release APKs
     runs-on: ubuntu-22.04
-    timeout-minutes: 120
+    timeout-minutes: 300
     env:
       CMAKE_BUILD_PARALLEL_LEVEL: '2'
     steps:
