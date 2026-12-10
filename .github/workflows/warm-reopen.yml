@@ -1,0 +1,75 @@
+name: Focused prepared-graphics reopening
+
+on:
+  push:
+    branches: [perf/warm-reopen-check]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: warm-reopen-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-profiles-raw-results
+          run-id: 47183530600
+          github-token: ${{ github.token }}
+          path: original-results
+      - name: Preserve only reusable inputs
+        run: |
+          mkdir reuse-inputs
+          cp original-results/verification/app-profiles/{no-startup.apk,startup.apk,validation.json,source-commit.log} reuse-inputs/
+          cp -r original-results/verification/app-profiles/generated-profiles reuse-inputs/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: warm-reopen-inputs
+          path: reuse-inputs
+          retention-days: 14
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install test compiler tools
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install "platforms;android-37.2" "build-tools;37.0.0"
+          chmod +x gradlew
+      - name: Build only the test APK
+        env:
+          WARM_BUILD_TEST_ONLY: '1'
+        run: python3 experiments/app-profiles/warm_reopen.py
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Measure only prepared Library reopening
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -memory 1536
+          script: python3 experiments/app-profiles/warm_reopen.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: warm-reopen-results
+          path: |
+            verification/warm-reopen
+            test-apk-plan.log
+            test-apk-build.log
+          retention-days: 14
