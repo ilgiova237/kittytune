@@ -1,0 +1,37 @@
+name: Review existing reopening results
+on:
+  push:
+    branches: [perf/warm-reopen-check]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  summarize:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: warm-reopen-results
+          run-id: 48633300991
+          github-token: ${{ github.token }}
+          path: existing-results
+      - name: Validate existing data without running Android
+        run: |
+          python3 -m unittest discover -s experiments/app-profiles -v
+          PYTHONPATH=experiments/app-profiles python3 - <<'PY'
+          import json
+          from pathlib import Path
+          from warm_reopen import summarize
+          root = Path('existing-results/verification/warm-reopen')
+          result = summarize(root)
+          Path('reopening-summary.json').write_text(json.dumps(result, indent=2))
+          print(json.dumps(result, indent=2))
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: validated-reopening-summary
+          path: reopening-summary.json
+          retention-days: 14

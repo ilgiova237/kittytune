@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import time
 import shutil
+import csv
 
 from run import ROOT, PACKAGE, command, apk_in, verify_benchmark_target
 from verify import distribution
@@ -55,9 +56,19 @@ def summarize(output):
             raise ValueError("Expected five measured reopens")
         # WARM also performs an initial unmeasured measureBlock, so six setup
         # blocks are expected: three rehearsals each, without selective warming.
-        preparation = (folder / "preparation.csv").read_text().splitlines()
-        if len(preparation) != 19:
+        preparation = list(csv.reader((folder / "preparation.csv").read_text().splitlines()))
+        if preparation and preparation[0] == ["iteration", "rehearsal", "elapsedMs", "pid"]:
+            preparation = preparation[1:]
+        expected = [(str(iteration), str(rehearsal)) for iteration in ("null", 0, 1, 2, 3, 4)
+                    for rehearsal in range(3)]
+        if len(preparation) != 18 or any(len(row) != 4 for row in preparation):
             raise ValueError(f"Expected 18 preparation launches in {folder}")
+        if [(row[0], row[1]) for row in preparation] != expected:
+            raise ValueError(f"Wrong preparation sequence in {folder}")
+        if any(not row[2].isdigit() or int(row[2]) <= 0 or not row[3].isdigit() for row in preparation):
+            raise ValueError(f"Invalid preparation duration/PID in {folder}")
+        if len({row[3] for row in preparation}) != 1:
+            raise ValueError(f"Prepared process changed in {folder}")
         result[folder.relative_to(output).as_posix()] = distribution(samples)
     if len(result) != 6:
         raise ValueError("Expected two balanced rounds x three conditions")

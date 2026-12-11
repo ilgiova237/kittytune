@@ -1,8 +1,6 @@
 name: Focused prepared-graphics reopening
 
 on:
-  push:
-    branches: [perf/warm-reopen-check]
   workflow_dispatch:
 
 permissions:

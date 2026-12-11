@@ -47,6 +47,18 @@ class FocusedReopenTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "two balanced rounds"):
                 warm_reopen.summarize(Path(temporary))
 
+    def test_headerless_real_output_is_validated_without_weakening_sequence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            self.make_results(root)
+            for path in root.rglob("preparation.csv"):
+                path.write_text("\n".join(path.read_text().splitlines()[1:]) + "\n")
+            self.assertEqual(len(warm_reopen.summarize(root)["rounds"]), 6)
+            path = root / "round-1/no-startup-none/preparation.csv"
+            path.write_text(path.read_text().replace("0,1,100,123", "0,0,100,123"))
+            with self.assertRaisesRegex(ValueError, "Wrong preparation sequence"):
+                warm_reopen.summarize(root)
+
 
 if __name__ == "__main__":
     unittest.main()
