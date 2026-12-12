@@ -17,7 +17,6 @@
     import com.alananasss.kittytune.domain.User
     import com.google.gson.Gson
     import kotlinx.coroutines.CancellationException
-    import kotlinx.coroutines.CancellationException
     import kotlinx.coroutines.Job
     import kotlinx.coroutines.delay
     import kotlinx.coroutines.isActive
