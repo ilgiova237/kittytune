@@ -1,6 +1,7 @@
 package com.alananasss.kittytune.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import android.net.Uri
 import com.alananasss.kittytune.R
 import com.alananasss.kittytune.data.local.*
@@ -80,7 +81,8 @@ object BackupManager {
 
     suspend fun restoreBackup(context: Context, uri: Uri) {
         withContext(Dispatchers.IO) {
-            val db = AppDatabase.getDatabase(context).downloadDao()
+            val database = AppDatabase.getDatabase(context)
+            val db = database.downloadDao()
             val contentResolver = context.contentResolver
 
             val jsonString = contentResolver.openInputStream(uri)?.use { inputStream ->
@@ -89,25 +91,27 @@ object BackupManager {
 
             val data: FullBackupData = gson.fromJson(jsonString, FullBackupData::class.java)
 
-            // Tracks
-            data.localTracks.forEach { db.insertTrack(it) }
+            validateBackupStructure(com.google.gson.JsonParser.parseString(jsonString).asJsonObject)
+            val statsChanged = database.withTransaction {
+                // Tracks
+                data.localTracks.forEach { db.insertTrack(it) }
 
-            // Playlists
-            data.localPlaylists.forEach { db.insertPlaylist(it) }
+                // Playlists
+                data.localPlaylists.forEach { db.insertPlaylist(it) }
 
-            // Refs
-            data.playlistRefs.forEach { db.insertPlaylistTrackRef(it) }
+                // Refs
+                data.playlistRefs.forEach { db.insertPlaylistTrackRef(it) }
 
-            // Artists
-            data.savedArtists.forEach { db.insertArtist(it) }
+                // Artists
+                data.savedArtists.forEach { db.insertArtist(it) }
 
-            // History
-            data.history.forEach { db.insertHistory(it) }
+                // History
+                data.history.forEach { db.insertHistory(it) }
 
-            val stats = data.listeningStats.orEmpty().map { it.copy(id = 0) }
-            if (stats.isNotEmpty() && db.insertStatsEvents(stats).any { it >= 0 }) {
-                ListeningStatsRepository.onStatsChanged()
+                val stats = data.listeningStats.orEmpty().map { it.copy(id = 0) }
+                stats.isNotEmpty() && db.insertStatsEvents(stats).any { it >= 0 }
             }
+            if (statsChanged) ListeningStatsRepository.onStatsChanged()
 
             LikeRepository.replaceAllLikes(data.likedTracks)
 
