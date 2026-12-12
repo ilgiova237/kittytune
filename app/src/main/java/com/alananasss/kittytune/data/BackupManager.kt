@@ -72,9 +72,7 @@ object BackupManager {
             )
 
             val jsonString = gson.toJson(backupData)
-            context.contentResolver.openOutputStream(uri)?.use { output ->
-                output.write(jsonString.toByteArray())
-            }
+            writeBackupOutput(context.contentResolver.openOutputStream(uri), jsonString)
         }
     }
 
