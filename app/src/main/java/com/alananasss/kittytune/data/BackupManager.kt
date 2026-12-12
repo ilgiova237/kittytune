@@ -1,6 +1,7 @@
 package com.alananasss.kittytune.data
 
 import android.content.Context
+import androidx.room.withTransaction
 import android.net.Uri
 import com.alananasss.kittytune.R
 import com.alananasss.kittytune.data.local.*
@@ -27,7 +28,8 @@ data class FullBackupData(
     val likedTracks: List<Track>,
     val achievements: Map<String, Any?>,
     val playerPrefs: Map<String, Any?>,
-    val listeningStats: List<ListeningStatsEvent>? = emptyList()
+    val listeningStats: List<ListeningStatsEvent>? = emptyList(),
+    val preferenceTypes: Map<String, Map<String, String>>? = null
 )
 
 object BackupManager {
@@ -68,19 +70,22 @@ object BackupManager {
                 likedTracks = likes,
                 achievements = achievementPrefs,
                 playerPrefs = playerPrefsMap,
-                listeningStats = stats
+                listeningStats = stats,
+                preferenceTypes = mapOf(
+                    "achievements_prefs" to BackupPreferenceValues.types(achievementPrefs),
+                    "player_state" to BackupPreferenceValues.types(playerPrefsMap),
+                )
             )
 
             val jsonString = gson.toJson(backupData)
-            context.contentResolver.openOutputStream(uri)?.use { output ->
-                output.write(jsonString.toByteArray())
-            }
+            writeBackupOutput(context.contentResolver.openOutputStream(uri), jsonString)
         }
     }
 
     suspend fun restoreBackup(context: Context, uri: Uri) {
         withContext(Dispatchers.IO) {
-            val db = AppDatabase.getDatabase(context).downloadDao()
+            val database = AppDatabase.getDatabase(context)
+            val db = database.downloadDao()
             val contentResolver = context.contentResolver
 
             val jsonString = contentResolver.openInputStream(uri)?.use { inputStream ->
@@ -88,32 +93,37 @@ object BackupManager {
             } ?: throw Exception(context.getString(R.string.error_backup_read))
 
             val data: FullBackupData = gson.fromJson(jsonString, FullBackupData::class.java)
+            val root = com.google.gson.JsonParser.parseString(jsonString).asJsonObject
+            val achievements = BackupPreferenceValues.decode("achievements_prefs", root.getAsJsonObject("achievements"), data.preferenceTypes?.get("achievements_prefs").orEmpty())
+            val playerPrefs = BackupPreferenceValues.decode("player_state", root.getAsJsonObject("playerPrefs"), data.preferenceTypes?.get("player_state").orEmpty())
 
-            // Tracks
-            data.localTracks.forEach { db.insertTrack(it) }
+            validateBackupStructure(com.google.gson.JsonParser.parseString(jsonString).asJsonObject)
+            val statsChanged = database.withTransaction {
+                // Tracks
+                data.localTracks.forEach { db.insertTrack(it) }
 
-            // Playlists
-            data.localPlaylists.forEach { db.insertPlaylist(it) }
+                // Playlists
+                data.localPlaylists.forEach { db.insertPlaylist(it) }
 
-            // Refs
-            data.playlistRefs.forEach { db.insertPlaylistTrackRef(it) }
+                // Refs
+                data.playlistRefs.forEach { db.insertPlaylistTrackRef(it) }
 
-            // Artists
-            data.savedArtists.forEach { db.insertArtist(it) }
+                // Artists
+                data.savedArtists.forEach { db.insertArtist(it) }
 
-            // History
-            data.history.forEach { db.insertHistory(it) }
+                // History
+                data.history.forEach { db.insertHistory(it) }
 
-            val stats = data.listeningStats.orEmpty().map { it.copy(id = 0) }
-            if (stats.isNotEmpty() && db.insertStatsEvents(stats).any { it >= 0 }) {
-                ListeningStatsRepository.onStatsChanged()
+                val stats = data.listeningStats.orEmpty().map { it.copy(id = 0) }
+                stats.isNotEmpty() && db.insertStatsEvents(stats).any { it >= 0 }
             }
+            if (statsChanged) ListeningStatsRepository.onStatsChanged()
 
             LikeRepository.replaceAllLikes(data.likedTracks)
 
             // 4. Restoration of Preferences
-            restorePrefs(context, "achievements_prefs", data.achievements)
-            restorePrefs(context, "player_state", data.playerPrefs)
+            restorePrefs(context, "achievements_prefs", achievements)
+            restorePrefs(context, "player_state", playerPrefs)
 
             // 5. Re-initializing managers to take changes into account. The library
             // is notified too: without it the restored playlists kept showing the
@@ -138,19 +148,9 @@ object BackupManager {
                     val set = value.mapNotNull { it?.toString() }.toSet()
                     editor.putStringSet(key, set)
                 }
-                is Number -> {
-                    when {
-                        key.startsWith("time_") || key == "last_position" -> {
-                            editor.putLong(key, value.toLong())
-                        }
-                        key == "font_wdth" || key == "font_slnt" || key == "font_rond" || key == "font_grad" || key == "font_opsz" || key == "lyrics_font_size" -> {
-                            editor.putFloat(key, value.toFloat())
-                        }
-                        else -> {
-                            editor.putInt(key, value.toInt())
-                        }
-                    }
-                }
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Int -> editor.putInt(key, value)
             }
         }
         editor.commit()
