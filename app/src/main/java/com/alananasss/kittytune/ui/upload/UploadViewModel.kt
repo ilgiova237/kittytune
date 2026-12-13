@@ -1,5 +1,7 @@
 package com.alananasss.kittytune.ui.upload
 
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import android.app.Application
 import android.content.Context
 import android.graphics.Bitmap
@@ -416,8 +418,15 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
                 val artwork = artworkBitmap
                 if (artwork != null) {
                     _uploadState.value = UploadState.Uploading(UploadStep.UPLOADING_ARTWORK, 0f)
-                    repo.uploadArtwork(trackUrn, artwork)
-                        .onFailure {}
+                    repo.uploadArtwork(trackUrn, artwork).getOrElse { e ->
+                        ProfileViewModel.triggerRefresh()
+                        // The track exists: switch to editing it so retry cannot upload a duplicate.
+                        editingTrackUrn = trackUrn
+                        editingTrackId = trackUrn.substringAfterLast(":").toLongOrNull()
+                        selectedFileUri = null
+                        _uploadState.value = UploadState.Error(R.string.upload_error_edit, e.message)
+                        return@launch
+                    }
                 }
                 ProfileViewModel.triggerRefresh()
                 _uploadState.value = UploadState.Success(
@@ -425,6 +434,8 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
                     trackTitle = trackTitle
                 )
 
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 _uploadState.value = UploadState.Error(R.string.upload_error_unknown, e.message)
             }
@@ -1100,17 +1111,30 @@ class UploadViewModel(application: Application) : AndroidViewModel(application) 
         geoBlockingRegions = geoBlockingRegions.trim()
     )
 
-    private fun uriToTempFile(context: Context, uri: Uri, fileName: String): File? {
-        return try {
+    private suspend fun uriToTempFile(context: Context, uri: Uri, fileName: String): File? = withContext(Dispatchers.IO) {
+        var partial: File? = null
+        try {
             val ext = fileName.substringAfterLast(".", "mp3")
             val temp = File.createTempFile("kittytune_upload_", ".$ext", context.cacheDir)
-            context.contentResolver.openInputStream(uri)?.use { input ->
+            partial = temp
+            val source = context.contentResolver.openInputStream(uri) ?: error("Cannot open selected audio")
+            source.use { input ->
                 FileOutputStream(temp).use { output ->
-                    input.copyTo(output)
+                    val buffer = ByteArray(64 * 1024)
+                    while (true) {
+                        coroutineContext.ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                    }
                 }
             }
             temp
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            partial?.delete()
+            throw e
         } catch (e: Exception) {
+            partial?.delete()
             null
         }
     }
