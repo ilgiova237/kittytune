@@ -18,18 +18,21 @@ object SyncApply {
 
     // Retry from the journal if the process stopped or an insert failed after the events landed.
     private var needsListenReplay = true
+    private val likesReplay = SyncProjectionReplay()
 
     suspend fun mergeAndApply(incoming: List<SyncEvent>): List<SyncEvent> = gate.withLock {
+        check(!SyncLog.sessionPaused) { "Sync session is suspended" }
         val events = SyncLog.merge(incoming)
         projectListens(if (needsListenReplay) SyncLog.ofKind(SyncKinds.LISTEN) else events)
-        if (events.any { it.kind == SyncKinds.LIKE || it.kind == SyncKinds.PLAYLIST_LIKE }) {
-            try { SyncLikes.reconcile() } catch (_: Throwable) {}
-        }
+        if (events.any { it.kind == SyncKinds.LIKE || it.kind == SyncKinds.PLAYLIST_LIKE }) likesReplay.invalidate()
+        // Failure must reach the caller; a duplicate retry still replays the durable journal.
+        likesReplay.apply { SyncLikes.reconcile() }
         events
     }
 
     /** Rebuilds missing rows. Replaying an existing event leaves its statistics unchanged. */
     suspend fun reconcile(): Int = withContext(Dispatchers.IO) {
+        if (SyncLog.sessionPaused) return@withContext 0
         val restored = gate.withLock {
             needsListenReplay = true
             projectListens(SyncLog.ofKind(SyncKinds.LISTEN))

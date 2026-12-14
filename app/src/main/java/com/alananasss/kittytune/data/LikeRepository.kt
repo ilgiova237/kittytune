@@ -92,7 +92,7 @@ object LikeRepository {
         loadFromStorage()
         _likedTrackIds.value = _likedTracks.value.mapTo(HashSet(_likedTracks.value.size)) { it.id }
         scope.launch {
-            com.alananasss.kittytune.data.sync.SyncLikes.seedMissing()
+            com.alananasss.kittytune.data.sync.SyncLikes.seedAllMissing()
             com.alananasss.kittytune.data.sync.SyncLikes.seedMissingPlaylists()
         }
     }
@@ -264,6 +264,7 @@ object LikeRepository {
     }
 
     fun removeLike(trackId: Long) {
+        val syncTrack = _likedTracks.value.firstOrNull { it.id == trackId }
         val targetTrack = _likedTracks.value.find { it.id == trackId }
         val isVk = targetTrack?.source == "vk"
         val isSpotify = targetTrack?.source == "spotify" || targetTrack?.user?.urn?.startsWith("spotify") == true
@@ -274,7 +275,7 @@ object LikeRepository {
         updateLikedTracks { it.filterNot { t -> t.id == trackId } }
 
         saveLikedTracks()
-        com.alananasss.kittytune.data.sync.SyncLikes.record(trackId, liked = false, track = null)
+        com.alananasss.kittytune.data.sync.SyncLikes.record(trackId, liked = false, track = syncTrack)
 
         if (isVk) {
             scope.launch {
@@ -450,7 +451,7 @@ object LikeRepository {
         saveLikedTracks()
         _isSyncing.value = false
         scope.launch {
-            com.alananasss.kittytune.data.sync.SyncLikes.seedMissing()
+            com.alananasss.kittytune.data.sync.SyncLikes.seedAllMissing()
         }
     }
 
@@ -498,6 +499,12 @@ object LikeRepository {
                 if (existing != null) {
                     trackMap[track.id] = existing.copy(
                         isLiked = true,
+                        title = track.title ?: existing.title,
+                        artworkUrl = track.artworkUrl ?: existing.artworkUrl,
+                        durationMs = track.durationMs ?: existing.durationMs,
+                        user = track.user ?: existing.user,
+                        publisherMetadata = track.publisherMetadata ?: existing.publisherMetadata,
+                        artists = track.artists ?: existing.artists,
                         source = safeSource,
                         likedAt = likedAtMs.takeIf { t -> t > 0 } ?: existing.likedAt ?: now,
                     )
