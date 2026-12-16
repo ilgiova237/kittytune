@@ -26,7 +26,7 @@ extensions.configure<ApplicationExtension> {
     ndkVersion = "27.1.12297006"
 
     defaultConfig {
-        applicationId = "com.alananasss.kittytune"
+        applicationId = "com.alananasss.kittytune.preview181"
         minSdk = 26
         targetSdk = 37
         // Timestamp-based versionCode (Morphe-style): minutes since epoch plus an
