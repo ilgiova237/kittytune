@@ -46,7 +46,6 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import java.text.SimpleDateFormat
 import java.util.Locale
 
 import com.alananasss.kittytune.data.local.LibraryFolder
@@ -763,7 +762,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    val isoParser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                    val isoParser = libraryUtcParser()
                     val likedPlaylistsDeferred = async {
                         val allLiked = mutableListOf<PlaylistLikeItem>()
                         try {
@@ -776,8 +775,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         } catch (e: Exception) {
                             currentCoroutineContext().ensureActive()
                             Log.e("LibraryVM", "Failed to fetch playlist likes", e)
+                            return@async allLiked to false
                         }
-                        allLiked
+                        allLiked to true
                     }
                     val createdPlaylistsDeferred = async {
                         val allCreated = mutableListOf<Playlist>()
@@ -816,6 +816,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     }
                     val libraryAllDeferred = async {
                         val allLibraryItems = mutableListOf<StationLibraryItem>()
+                        val complete: Boolean
                         try {
                             var resp = api.getMyLibraryAll(limit = 200)
                             allLibraryItems.addAll(resp.collection)
@@ -825,11 +826,13 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                 allLibraryItems.addAll(resp.collection)
                                 pageCount++
                             }
+                            complete = resp.next_href.isNullOrEmpty()
                         } catch (e: Exception) {
                             currentCoroutineContext().ensureActive()
                             Log.e("LibraryVM", "Failed to fetch library/all", e)
+                            return@async allLibraryItems to false
                         }
-                        allLibraryItems
+                        allLibraryItems to complete
                     }
                     val followedArtistsDeferred = async {
                         val allArtists = mutableListOf<User>()
@@ -881,10 +884,10 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         allArtists
                     }
 
-                    val likedResponse = likedPlaylistsDeferred.await()
+                    val (likedResponse, likesComplete) = likedPlaylistsDeferred.await()
                     val createdResponse = createdPlaylistsDeferred.await()
                     val repostedResponse = repostedPlaylistsDeferred.await()
-                    val libraryAllResponse = libraryAllDeferred.await()
+                    val (libraryAllResponse, libraryComplete) = libraryAllDeferred.await()
                     val followingsResponse = followedArtistsDeferred.await()
                     val uploadedResponse = uploadedTracksDeferred.await()
                     withContext(Dispatchers.Main) {
@@ -999,9 +1002,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                     launch(Dispatchers.IO) {
                         createdResponse.forEach { playlist ->
                             try {
-                                val localInDb = db.getPlaylist(playlist.id)
+                                val localInDb = localPlaylistsById[playlist.id]
                                 if (localInDb == null) {
-                                    db.insertPlaylist(
+                                    db.cacheOnlinePlaylist(
                                         LocalPlaylist(
                                             id = playlist.id,
                                             title = playlist.title ?: app.getString(R.string.untitled_track),
@@ -1015,8 +1018,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                             isDownloaded = false
                                         )
                                     )
-                                } else if (!localInDb.isUserCreated) {
-                                    db.updatePlaylist(localInDb.copy(isUserCreated = true))
+                                }
+                                if (localInDb?.isUserCreated != true) {
+                                    db.markPlaylistCreated(playlist.id)
                                 }
                             } catch (e: Exception) {
                                 currentCoroutineContext().ensureActive()
@@ -1102,9 +1106,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         launch(Dispatchers.IO) {
                             libraryPlaylistsToCache.forEach { playlist ->
                                 try {
-                                    val localInDb = db.getPlaylist(playlist.id)
+                                    val localInDb = localPlaylistsById[playlist.id]
                                     if (localInDb == null) {
-                                        db.insertPlaylist(
+                                        db.cacheOnlinePlaylist(
                                             LocalPlaylist(
                                                 id = playlist.id,
                                                 title = playlist.title ?: app.getString(R.string.untitled_track),
@@ -1118,8 +1122,9 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                                                 isDownloaded = false
                                             )
                                         )
-                                    } else if (!localInDb.isUserCreated && playlist.user?.id == user.id) {
-                                        db.updatePlaylist(localInDb.copy(isUserCreated = true))
+                                    }
+                                    if (localInDb?.isUserCreated != true && playlist.user?.id == user.id) {
+                                        db.markPlaylistCreated(playlist.id)
                                     }
                                 } catch (e: Exception) {
                                     currentCoroutineContext().ensureActive()
@@ -1129,7 +1134,12 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                         }
                     }
 
-                    LikeRepository.setLikedPlaylists(trulyLikedIds)
+                    if (playlistRefreshComplete(likesComplete, libraryComplete)) {
+                        LikeRepository.setLikedPlaylists(trulyLikedIds)
+                    } else {
+                        // A partial page can prove membership, never removal.
+                        LikeRepository.restorePlaylistLikes(trulyLikedIds)
+                    }
 
                     runLibraryHydration(
                         acquire = {
@@ -1150,7 +1160,7 @@ class LibraryViewModel(application: Application) : AndroidViewModel(application)
                             LikeRepository.setSyncing(false)
                         },
                         work = {
-                            val isoParser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+                            val isoParser = libraryUtcParser()
                             val allCollectedLikes = mutableListOf<Track>()
                             var nextUrl: String? = null
 

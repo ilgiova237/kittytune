@@ -79,6 +79,12 @@
         @Insert(onConflict = OnConflictStrategy.REPLACE)
         suspend fun insertPlaylist(playlist: LocalPlaylist)
 
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun cacheOnlinePlaylist(playlist: LocalPlaylist)
+
+    @Query("UPDATE downloaded_playlists SET isUserCreated = 1 WHERE id = :id AND isUserCreated = 0")
+    suspend fun markPlaylistCreated(id: Long)
+
         @Update
         suspend fun updatePlaylist(playlist: LocalPlaylist)
 
@@ -287,6 +293,9 @@
          */
         @Insert(onConflict = OnConflictStrategy.IGNORE)
         suspend fun insertStatsEvents(events: List<ListeningStatsEvent>): List<Long>
+
+        @Query("SELECT syncEventId FROM listening_stats WHERE syncEventId IN (:ids) AND syncEventId IS NOT NULL")
+        suspend fun storedListenIds(ids: List<String>): List<String>
 
         @Query("SELECT * FROM listening_stats WHERE timestamp >= :since ORDER BY timestamp DESC")
         suspend fun getEventsAfter(since: Long): List<ListeningStatsEvent>
