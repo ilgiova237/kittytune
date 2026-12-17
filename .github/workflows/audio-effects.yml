@@ -1,0 +1,37 @@
+name: Android audio effects verification
+on:
+  push:
+    branches: [verify/android-effects-controls]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    env:
+      CMAKE_BUILD_PARALLEL_LEVEL: '2'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Install Android toolchain
+        run: |
+          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          "$SDKMANAGER" --install "platforms;android-37.2" "build-tools;37.0.0" "ndk;27.1.12297006" "cmake;3.22.1"
+      - name: Compile callers and run focused audio regressions
+        run: |
+          set -o pipefail
+          chmod +x gradlew
+          ./gradlew :app:assembleDebug :app:testDebugUnitTest --tests '*SpeedPitchTest' --tests '*AudioFx*Test' --tests '*Equalizer*Test' --tests '*EffectResponseTest' --tests '*PlayerEffectsAudioProcessorTest' --tests '*FxAudioProcessorFormatTest' --stacktrace --console=plain --no-daemon --max-workers=2 '-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8' -Pkotlin.compiler.execution.strategy=in-process 2>&1 | tee audio-effects.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: audio-effects-android
+          path: |
+            audio-effects.log
+            app/build/test-results/testDebugUnitTest/*.xml
+          retention-days: 7
