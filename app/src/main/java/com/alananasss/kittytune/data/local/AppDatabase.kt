@@ -15,9 +15,46 @@
     import androidx.sqlite.db.SupportSQLiteDatabase
     import kotlinx.coroutines.flow.Flow
 
+    data class ArtworkRefs(val localArtworkPath: String, val artworkUrl: String)
+
     @Dao
     interface DownloadDao {
         // tracks
+        @Query("SELECT * FROM downloaded_tracks WHERE id > 0 AND artworkUrl NOT GLOB 'http*'")
+        suspend fun artworkRepairCandidates(): List<LocalTrack>
+
+        @Query("""SELECT * FROM downloaded_tracks WHERE localAudioPath != ''
+            AND localAudioPath NOT GLOB 'content://*' AND localAudioPath NOT GLOB 'exo_cache://*'
+            ORDER BY downloadedAt DESC""")
+        suspend fun fileDownloads(): List<LocalTrack>
+
+        @Query("SELECT localAudioPath FROM downloaded_tracks WHERE localAudioPath GLOB 'exo_cache://*' ORDER BY downloadedAt DESC")
+        suspend fun hlsPaths(): List<String>
+
+        @Query("SELECT localArtworkPath, artworkUrl FROM downloaded_tracks")
+        suspend fun artworkRefs(): List<ArtworkRefs>
+
+        @Query("""SELECT R.* FROM playlist_track_cross_ref R
+            INNER JOIN downloaded_tracks T ON R.trackId = T.id WHERE T.localAudioPath != ''""")
+        fun downloadedMemberships(): Flow<List<PlaylistTrackCrossRef>>
+
+        @Query("SELECT * FROM downloaded_tracks WHERE id IN (:ids)")
+        suspend fun playlistTracksById(ids: List<Long>): List<LocalTrack>
+
+        @Query("""SELECT R.trackId FROM playlist_track_cross_ref R
+            INNER JOIN downloaded_tracks T ON R.trackId = T.id WHERE R.playlistId = :playlistId""")
+        suspend fun memberIds(playlistId: Long): List<Long>
+
+        @Query("""SELECT COUNT(*) FROM playlist_track_cross_ref R
+            INNER JOIN downloaded_tracks T ON R.trackId = T.id WHERE R.playlistId = :playlistId""")
+        suspend fun memberCount(playlistId: Long): Int
+
+        @Insert(onConflict = OnConflictStrategy.IGNORE)
+        suspend fun insertMissingTracks(tracks: List<LocalTrack>)
+
+        @Insert(onConflict = OnConflictStrategy.IGNORE)
+        suspend fun insertMissingRefs(refs: List<PlaylistTrackCrossRef>)
+
         @Insert(onConflict = OnConflictStrategy.IGNORE)
         suspend fun insertTrack(track: LocalTrack)
 
