@@ -6270,7 +6270,8 @@ query CommentsWithReactions(
             }
 
             if (radioTracks.isNotEmpty()) {
-                val newTracks = radioTracks.filter { track -> _queue.none { it.id == track.id } && !BlockManager.isBlocked(track) }
+                val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
+                val newTracks = radioTracks.filter { track -> track.id !in queuedIds && !BlockManager.isBlocked(track) }
                 val existingSignatures = _queue.map { "${normalizeStationTitle(it.title)}|${it.displayArtist.lowercase().trim()}" }.toMutableSet()
                 val dedupedTracks = newTracks.filter { track ->
                     val norm = normalizeStationTitle(track.title)
@@ -6297,7 +6298,8 @@ query CommentsWithReactions(
             val station = api.getTrackStation(lastTrack.id)
             val partialTracks = station.tracks
             if (!partialTracks.isNullOrEmpty()) {
-                val newTrackIds = partialTracks.map { it.id }.filter { trackId -> _queue.none { it.id == trackId } }
+                val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
+                val newTrackIds = partialTracks.map { it.id }.filter { trackId -> trackId !in queuedIds }
                 if (newTrackIds.isNotEmpty()) {
                     val unorderedFullTracks = newTrackIds.chunked(50).flatMap { chunk ->
                         try {
@@ -6351,8 +6353,9 @@ query CommentsWithReactions(
                     spotifyId
                 )
 
+            val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
             val tracksToAdd =
-                rawTracks.drop(1).map { it.toTrack() }.filter { track -> _queue.none { it.id == track.id } && !BlockManager.isBlocked(track) }
+                rawTracks.drop(1).map { it.toTrack() }.filter { track -> track.id !in queuedIds && !BlockManager.isBlocked(track) }
 
             if (tracksToAdd.isNotEmpty()) {
                 val existingSignatures = _queue.map { "${normalizeStationTitle(it.title)}|${it.displayArtist.lowercase().trim()}" }.toMutableSet()
@@ -6396,10 +6399,11 @@ query CommentsWithReactions(
             val radioTracks = com.alananasss.kittytune.data.tidal.TidalSearchRepository
                 .getRadio(getApplication(), tidalId)
 
+            val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
             val tracksToAdd = radioTracks
                 .filter { it.id != lastTrack.id }
                 .distinctBy { it.id }
-                .filter { track -> _queue.none { it.id == track.id } }
+                .filter { track -> track.id !in queuedIds }
                 .filter { !BlockManager.isBlocked(it) }
 
             if (tracksToAdd.isNotEmpty()) {
@@ -6443,10 +6447,11 @@ query CommentsWithReactions(
         try {
             val radioTracks = com.alananasss.kittytune.data.deezer.DeezerSearchRepository.getRadio(artistId)
 
+            val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
             val tracksToAdd = radioTracks
                 .filter { it.id != lastTrack.id }
                 .distinctBy { it.id }
-                .filter { track -> _queue.none { it.id == track.id } }
+                .filter { track -> track.id !in queuedIds }
                 .filter { !BlockManager.isBlocked(it) }
 
             if (tracksToAdd.isNotEmpty()) {
@@ -6484,10 +6489,11 @@ query CommentsWithReactions(
         try {
             val radioTracks = com.alananasss.kittytune.data.qobuz.QobuzSearchRepository.getRadio(trackId)
 
+            val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
             val tracksToAdd = radioTracks
                 .filter { it.id != lastTrack.id }
                 .distinctBy { it.id }
-                .filter { track -> _queue.none { it.id == track.id } }
+                .filter { track -> track.id !in queuedIds }
                 .filter { !BlockManager.isBlocked(it) }
 
             if (tracksToAdd.isNotEmpty()) {
@@ -8674,8 +8680,8 @@ query CommentsWithReactions(
     private fun saveStateAsync(saveQueue: Boolean = false, savePositionOnly: Boolean = false) {
         if (isRestoringSession) return
         try { ConnectManager.publish(connectSnapshot()) } catch (_: Throwable) {}
-        if (syncPlaybackReady && ConnectManager.selectedDevice.value == null) {
-            val q = (queueState as? List<*>)?.filterIsInstance<Track>() ?: emptyList()
+        if (syncPlaybackReady && SyncPlayback.enabled && ConnectManager.selectedDevice.value == null) {
+            val q = connectQueueCopy()
             val currentId = currentTrack?.id
             val index = resolveQueueIndex(q, currentId, currentQueueIndex)
             if (index >= 0) {
@@ -8720,10 +8726,12 @@ query CommentsWithReactions(
             val freshS = shuffleEnabled
             val freshR = repeatMode
             val freshIndex = currentQueueIndex
-            val qSnapshot = (_queue.toList() as? List<*>)?.filterIsInstance<Track>() ?: emptyList()
+            // CopyOnWriteArrayList iterators pin a stable snapshot, including
+            // hydrated tracks not yet reflected in the UI queue.
+            val queueSnapshot = _queue.iterator()
             withContext(Dispatchers.IO) {
                 try {
-                    playerPrefs.savePlaybackState(freshT, freshP, qSnapshot, freshC, freshS, freshR, freshIndex)
+                    playerPrefs.savePlaybackState(freshT, freshP, queueSnapshot.asSequence().toList(), freshC, freshS, freshR, freshIndex)
                 } catch (_: Throwable) {}
             }
         }
