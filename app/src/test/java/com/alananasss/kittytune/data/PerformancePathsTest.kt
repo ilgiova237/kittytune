@@ -81,4 +81,17 @@ class PerformancePathsTest {
             fetchTrackBatches<Long>(listOf(1L), { it }) { throw CancellationException() }
         }
     }
+
+    @Test fun failedFirstRequestDoesNotBlockLaterPagesAndDuplicatesAreFetchedOnce() = runBlocking {
+        val requested = mutableListOf<Long>()
+        val ids = (1L..500L).toList()
+        val byId = fetchTrackBatches<Long>(ids + ids.reversed(), { it }) { query ->
+            val batch = query.split(",").map { it.toLong() }
+            requested.addAll(batch)
+            if (1L in batch) error("first request failed")
+            batch
+        }
+        assertEquals(ids, requested.sorted())
+        assertEquals(ids.drop(50), byId.keys.toList())
+    }
 }

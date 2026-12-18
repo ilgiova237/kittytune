@@ -6301,15 +6301,13 @@ query CommentsWithReactions(
                 val queuedIds = _queue.mapTo(hashSetOf()) { it.id }
                 val newTrackIds = partialTracks.map { it.id }.filter { trackId -> trackId !in queuedIds }
                 if (newTrackIds.isNotEmpty()) {
-                    val unorderedFullTracks = newTrackIds.chunked(50).flatMap { chunk ->
-                        try {
-                            api.getTracksByIds(chunk.joinToString(","))
-                        } catch (_: Exception) {
-                            emptyList()
-                        }
-                    }
-                    val trackMap = unorderedFullTracks.associateBy { it.id }
-                    val orderedFullTracks = newTrackIds.mapNotNull { id -> trackMap[id] }.filter { !BlockManager.isBlocked(it) }
+                    val trackMap = com.alananasss.kittytune.data.fetchTrackBatches<Track>(
+                        newTrackIds, { it.id }
+                    ) { api.getTracksByIds(it) }
+                    // Manual queue edits can arrive while the requests are suspended.
+                    val currentIds = _queue.mapTo(hashSetOf()) { it.id }
+                    val orderedFullTracks = newTrackIds.mapNotNull { trackMap[it] }
+                        .filter { it.id !in currentIds && !BlockManager.isBlocked(it) }
                     val existingSignatures = _queue.map { "${normalizeStationTitle(it.title)}|${it.displayArtist.lowercase().trim()}" }.toMutableSet()
                     val dedupedTracks = orderedFullTracks.filter { track ->
                         val norm = normalizeStationTitle(track.title)

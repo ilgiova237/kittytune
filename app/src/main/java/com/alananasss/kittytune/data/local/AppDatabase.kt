@@ -64,6 +64,16 @@
         @Query("UPDATE downloaded_tracks SET artworkUrl = :artworkUrl WHERE id = :trackId")
         suspend fun updateTrackArtwork(trackId: Long, artworkUrl: String)
 
+        @Query("""UPDATE downloaded_tracks SET artworkUrl = :url
+            WHERE id = :id AND (artworkUrl = :previous OR artworkUrl = :url) AND localArtworkPath = :artPath""")
+        suspend fun repairArtwork(id: Long, previous: String, artPath: String, url: String): Int
+
+        // The migration may have published a new path since the directory scan.
+        @Query("""UPDATE downloaded_tracks SET localAudioPath = '', localArtworkPath = ''
+            WHERE id = :id AND localAudioPath = :path AND downloadedAt = :stamp
+              AND localArtworkPath = :artPath""")
+        suspend fun clearMissingDownload(id: Long, path: String, stamp: Long, artPath: String): Int
+
         @Query("UPDATE downloaded_tracks SET duration = :duration WHERE id = :trackId")
         suspend fun updateTrackDuration(trackId: Long, duration: Long)
 
