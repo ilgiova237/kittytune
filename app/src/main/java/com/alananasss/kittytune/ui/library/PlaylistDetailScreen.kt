@@ -1,5 +1,6 @@
 package com.alananasss.kittytune.ui.library
 
+import com.alananasss.kittytune.data.fetchTrackBatches
 import com.alananasss.kittytune.audio.haptics.performAppHaptic
 import com.alananasss.kittytune.ui.common.HapticKind
 import com.alananasss.kittytune.ui.common.hapticAction
@@ -700,7 +701,7 @@ fun PlaylistDetailScreen(
     LaunchedEffect(isMixMode) { if (!isMixMode) transitionEditor = null }
     // The smart sort's order, as track ids. Kept separate from `tracks` so it survives
     // re-fetches and composes with the existing search/sort pipeline instead of fighting it.
-    var mixOrderedIds by remember { mutableStateOf<List<Long>?>(null) }
+    var mixOrderedIds by remember(playlistId) { mutableStateOf<List<Long>?>(null) }
     LaunchedEffect(isMixMode) { if (!isMixMode) mixOrderedIds = null }
 
     val currentPlayingTrack = playerViewModel.uiCurrentTrack
@@ -775,17 +776,24 @@ fun PlaylistDetailScreen(
         if (orderedIds == null) base
         else {
             val byId = base.associateBy { it.id }
-            orderedIds.mapNotNull { byId[it] } + base.filter { it.id !in orderedIds }
+            val orderedSet = orderedIds.toHashSet()
+            orderedIds.mapNotNull { byId[it] } + base.filter { it.id !in orderedSet }
         }
     }
 
+    val latestTracks by androidx.compose.runtime.rememberUpdatedState(tracksToDisplay)
+    val latestMixMode by androidx.compose.runtime.rememberUpdatedState(isMixMode)
     val applySmartMixSort: () -> Unit = {
         scope.launch {
             val source = tracksToDisplay.toList()
             if (source.size > 1) {
                 val profiles = com.alananasss.kittytune.data.mix.MixPlaylistAnalyzer.profilesFor(context, source)
-                val ordered = com.alananasss.kittytune.data.mix.MixQueuePlanner.greedyMixOrder(source) { profiles[it.id] }
-                mixOrderedIds = ordered.map { it.id }
+                val ordered = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.alananasss.kittytune.data.mix.MixQueuePlanner.greedyMixOrder(source) { profiles[it.id] }
+                        .map { it.id }
+                }
+                if (!latestMixMode || source != latestTracks) return@launch
+                mixOrderedIds = ordered
                 Toast.makeText(context, R.string.mix_smart_sort_applied, Toast.LENGTH_SHORT).show()
             }
         }
@@ -1705,15 +1713,8 @@ fun PlaylistDetailScreen(
                                 rawTracks.filter { it.title.isNullOrBlank() || it.user == null }.map { it.id }
 
                             if (incompleteIds.isNotEmpty()) {
-                                val fetchedTracksMap = mutableMapOf<Long, Track>()
-                                val chunks = incompleteIds.chunked(50)
-                                chunks.forEach { batchIds ->
-                                    try {
-                                        val fetched = api.getTracksByIds(batchIds.joinToString(","))
-                                        fetched.forEach { fetchedTracksMap[it.id] = it }
-                                    } catch (e: Exception) {
-                                        e.printStackTrace()
-                                    }
+                                val fetchedTracksMap = fetchTrackBatches<Track>(incompleteIds, { it.id }) { ids ->
+                                    api.getTracksByIds(ids)
                                 }
                                 val hydratedList = rawTracks.map { track ->
                                     if (track.title.isNullOrBlank() || track.user == null) fetchedTracksMap[track.id]
@@ -1742,8 +1743,9 @@ fun PlaylistDetailScreen(
                     if (newTracks.isEmpty()) {
                         newTracks.addAll(localMappedTracks)
                     } else {
+                        val seenIds = newTracks.mapTo(hashSetOf()) { it.id }
                         for (lt in localMappedTracks) {
-                            if (newTracks.none { it.id == lt.id }) {
+                            if (seenIds.add(lt.id)) {
                                 newTracks.add(lt)
                             }
                         }
